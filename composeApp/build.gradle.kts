@@ -121,10 +121,12 @@ val generateTestFixtures = tasks.register("generateTestFixtures") {
     val legacyMapFile = layout.projectDirectory.file(
         "../tests/fixtures/real_map_sample.bin"
     )
+    val a75Dir = layout.projectDirectory.dir("../tests/fixtures/a75")
     val outDir = layout.buildDirectory.dir("generated/testFixtures/kotlin")
     inputs.file(fixtureFile)
     inputs.file(mapFile)
     inputs.file(legacyMapFile)
+    inputs.dir(a75Dir)
     outputs.dir(outDir)
     doLast {
         val text = fixtureFile.asFile.readText(Charsets.UTF_8)
@@ -152,6 +154,13 @@ val generateTestFixtures = tasks.register("generateTestFixtures") {
             appendLine("    val LEGACY_MAP_SAMPLE_B64: String = buildString(${legacyMapB64.length}) {")
             for (part in parts) appendLine("        append(\"$part\")")
             appendLine("    }")
+            appendLine()
+            appendLine("    // tests/fixtures/a75/*.json by file name; SOURCE.md there says which values are stand-ins.")
+            appendLine("    val A75: Map<String, String> = mapOf(")
+            for (json in a75Dir.asFile.listFiles { f -> f.extension == "json" }!!.sortedBy { it.name }) {
+                appendLine("        \"${json.nameWithoutExtension}\" to \"\"\"${json.readText(Charsets.UTF_8)}\"\"\",")
+            }
+            appendLine("    )")
             appendLine("}")
         })
     }
