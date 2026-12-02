@@ -21,3 +21,6 @@ import kotlinx.serialization.Serializable
 @Serializable data object VacuumRemote
 @Serializable data object VacuumPinGo
 @Serializable data object VacuumHistory
+
+/** A new routine when [sceneId] is null. */
+@Serializable data class VacuumRoutineEditor(val sceneId: Long? = null)

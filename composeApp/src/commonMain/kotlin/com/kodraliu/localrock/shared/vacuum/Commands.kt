@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 
 private val StatusJson = Json {
@@ -113,6 +114,22 @@ internal fun zonedCleanParams(zones: List<ZoneRect>): List<JsonElement> = zones.
 
 suspend fun VacuumSession.appZonedClean(zones: List<ZoneRect>): V1Response =
     sendCommand("app_zoned_clean", zonedCleanParams(zones))
+
+// A routine's rooms step names its rooms by a tid the robot hands out (LocalRock #144, the official app on
+// an a294): {"data":[{"segs":[{"sid":6},{"sid":5}]}]} answers [{"tid":"1795102086673","map_flag":0,"segs":[...]}].
+internal fun scenesSegmentsParams(segments: List<Int>): JsonObject = JsonObject(mapOf(
+    "data" to JsonArray(listOf(JsonObject(mapOf(
+        "segs" to JsonArray(segments.map { JsonObject(mapOf("sid" to JsonPrimitive(it))) }),
+    )))),
+))
+
+internal fun scenesSegmentsTid(result: JsonElement?): String? {
+    val entry = (result as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
+    return (entry["tid"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+}
+
+suspend fun VacuumSession.setScenesSegments(segments: List<Int>): V1Response =
+    sendCommandRaw("set_scenes_segments", scenesSegmentsParams(segments))
 
 suspend fun VacuumSession.getTimer(): V1Response = sendCommand("get_timer")
 

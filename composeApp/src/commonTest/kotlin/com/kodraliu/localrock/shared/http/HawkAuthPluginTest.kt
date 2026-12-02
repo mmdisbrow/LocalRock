@@ -4,11 +4,16 @@ import com.kodraliu.localrock.shared.auth.HawkCreds
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.delete
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
 import io.ktor.http.parameters
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -75,7 +80,45 @@ class HawkAuthPluginTest {
     }
 
     @Test
+    fun form_put_is_signed_with_the_body() = runTest {
+        // Renaming a routine.
+        var auth: String? = null
+        client { auth = it }.submitForm(
+            url = "/user/scene/42/name",
+            formParameters = parameters { append("name", "Evening clean") },
+        ) { method = HttpMethod.Put }
+        assertEquals("R6u/+IVfyFYb6z6wKcM1WZ9vo/M9LHv5CL91UcqQN9I=", macOf(auth))
+    }
+
+    @Test
+    fun json_put_is_signed_with_its_raw_bytes() = runTest {
+        var auth: String? = null
+        client { auth = it }.put("/user/scene/42/param") {
+            setBody(TextContent("{\"action\":{\"type\":\"S\",\"items\":[]}}", ContentType.Application.Json))
+        }
+        assertEquals("yt2ZnduJhMWiwGEa4vBAtbvtDgSsld5LrPY+W9sVbpg=", macOf(auth))
+    }
+
+    @Test
+    fun json_post_is_signed_with_its_raw_bytes() = runTest {
+        var auth: String? = null
+        client { auth = it }.post("/v2/user/scene") {
+            setBody(TextContent("{\"name\":\"x\"}", ContentType.Application.Json))
+        }
+        assertEquals("FPwsttifKEl1Ejno7cdpw1GeggTueBRTtYeXgpzk1Go=", macOf(auth))
+    }
+
+    @Test
+    fun delete_is_signed_with_an_empty_body() = runTest {
+        var auth: String? = null
+        client { auth = it }.delete("/user/scene/42")
+        assertEquals("CKDKHU++flyarG9e/8XUe7tBV/pivq4xx+wqWt4CazQ=", macOf(auth))
+    }
+
+    @Test
     fun other_bodies_fail_instead_of_being_signed_wrongly() = runTest {
-        assertFails { client { }.put("/user/homes/1234/rooms") }
+        assertFails {
+            client { }.put("/user/scene/42/name") { setBody(TextContent("name=x", ContentType.Text.Plain)) }
+        }
     }
 }

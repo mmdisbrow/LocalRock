@@ -23,6 +23,7 @@ import com.kodraliu.localrock.ui.intro.WelcomeScreen
 import com.kodraliu.localrock.ui.login.LoginScreen
 import com.kodraliu.localrock.ui.onboarding.AddVacuumScreen
 import com.kodraliu.localrock.ui.onboarding.ServerSetupScreen
+import com.kodraliu.localrock.ui.routines.RoutineEditorScreen
 import com.kodraliu.localrock.ui.settings.APP_VERSION
 import com.kodraliu.localrock.ui.settings.SettingsScreen
 import com.kodraliu.localrock.ui.vacuum.CameraLiveViewScreen
@@ -173,6 +174,7 @@ fun AppNavHost() {
                     onRemote = { navController.navigate(VacuumRemote) },
                     onPinGo = { navController.navigate(VacuumPinGo) },
                     onHistory = { navController.navigate(VacuumHistory) },
+                    onRoutineEditor = { sceneId -> navController.navigate(VacuumRoutineEditor(sceneId)) },
                 )
             }
 
@@ -252,6 +254,17 @@ fun AppNavHost() {
                 val viewModel: VacuumViewModel = viewModel(graphEntry) { VacuumViewModel(duid, container) }
                 ScheduleScreen(
                     viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+
+            composable<VacuumRoutineEditor> { entry ->
+                val graphEntry = remember(entry) { navController.getBackStackEntry<VacuumGraph>() }
+                val duid = graphEntry.toRoute<VacuumGraph>().duid
+                val viewModel: VacuumViewModel = viewModel(graphEntry) { VacuumViewModel(duid, container) }
+                RoutineEditorScreen(
+                    viewModel = viewModel,
+                    sceneId = entry.toRoute<VacuumRoutineEditor>().sceneId,
                     onBack = { navController.popBackStack() },
                 )
             }
