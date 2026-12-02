@@ -353,6 +353,13 @@ class VacuumRepository(
         return session.appStart().requireOk("app_start")
     }
 
+    /** Phase one of saving a routine's rooms step: the robot's tid for [segments], cleaned in that order. */
+    suspend fun registerRoutineRooms(segments: List<Int>): String {
+        val answer = session.setScenesSegments(segments).requireApplied("set_scenes_segments")
+        return scenesSegmentsTid(answer.result)
+            ?: throw IllegalStateException("The robot did not return a routine id for the rooms")
+    }
+
     /** Set once the robot fails a sequence command, so later cleans don't wait on it again. */
     private var cleanSequenceRefused = false
 

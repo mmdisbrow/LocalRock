@@ -6,10 +6,11 @@ import com.kodraliu.localrock.shared.auth.HawkPayload
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.utils.EmptyContent
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.Parameters
 import io.ktor.http.Url
+import io.ktor.http.content.TextContent
 import kotlin.random.Random
 
 internal expect fun currentEpochSeconds(): Long
@@ -44,17 +45,16 @@ val HawkAuth = createClientPlugin("HawkAuth", ::HawkAuthConfig) {
         val path = Url(request.url.buildString()).encodedPath
         if (isHawkPublicPath(path)) return@onRequest
         val creds = credsProvider() ?: return@onRequest
-        // GETs and bodyless POSTs have no body. The only other body signed is a url-encoded form,
-        // hashed as sorted k=v pairs exactly like local_roborock_server's _process_extra_hawk_values;
-        // anything else would be signed wrongly, so fail instead of sending a request the server
-        // will reject.
-        val payload = when {
-            request.method == HttpMethod.Get -> HawkPayload.None
-            request.method == HttpMethod.Post && request.body is EmptyContent -> HawkPayload.None
-            request.method == HttpMethod.Post && request.body is FormDataContent ->
-                HawkPayload.Form(formPairs((request.body as FormDataContent).formData))
+        // local_roborock_server's _build_hawk_mac hashes a url-encoded form as sorted k=v pairs and a
+        // JSON body as its raw bytes. Any other body would be signed wrongly, so fail instead of
+        // sending a request the server will reject.
+        val payload = when (val body = request.body) {
+            is EmptyContent -> HawkPayload.None
+            is FormDataContent -> HawkPayload.Form(formPairs(body.formData))
+            is TextContent if body.contentType.match(ContentType.Application.Json) ->
+                HawkPayload.Json(body.text.encodeToByteArray())
             else -> error(
-                "HawkAuthPlugin signs GETs and url-encoded form POSTs only; ${request.method.value} on $path is neither"
+                "HawkAuthPlugin signs empty, url-encoded form and JSON text bodies only; ${request.method.value} on $path has ${body::class.simpleName}"
             )
         }
         val query = buildMap {

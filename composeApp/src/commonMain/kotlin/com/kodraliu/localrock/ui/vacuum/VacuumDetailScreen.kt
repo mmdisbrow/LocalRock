@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.BatteryUnknown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Battery1Bar
@@ -237,6 +238,7 @@ fun VacuumDetailScreen(
     onRemote: () -> Unit,
     onPinGo: () -> Unit,
     onHistory: () -> Unit,
+    onRoutineEditor: (Long?) -> Unit,
 ) {
     val status by viewModel.status.collectAsState()
     val cleanProgress by viewModel.cleanProgress.collectAsState()
@@ -399,6 +401,10 @@ fun VacuumDetailScreen(
                     viewModel.runRoutine(scene)
                 },
                 onRetry = { viewModel.loadRoutines() },
+                onEdit = { scene ->
+                    panel = null
+                    onRoutineEditor(scene?.id)
+                },
             )
 
             DetailPanel.Rooms -> RoomsSheetContent(
@@ -1610,13 +1616,14 @@ private fun MoreActionsSheetContent(cameraAvailable: Boolean, showFindPet: Boole
     }
 }
 
-/** Routines made in the official app. local_roborock_server stores and runs them; the app only lists and starts them. */
+/** Routines local_roborock_server stores and runs, made here or in the official app. [onEdit] gets null for a new one. */
 @Composable
 private fun RoutinesSheetContent(
     state: RoutinesState,
     busy: Boolean,
     onRun: (Scene) -> Unit,
     onRetry: () -> Unit,
+    onEdit: (Scene?) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -1629,7 +1636,7 @@ private fun RoutinesSheetContent(
     ) {
         Text("Routines", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Routines saved in the Roborock app, kept by your server. Running one that is already going stops it.",
+            "Routines kept by your server, made here or in the Roborock app. Running one that is already going stops it.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1642,10 +1649,7 @@ private fun RoutinesSheetContent(
                 OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Try again") }
             }
             is RoutinesState.Loaded -> if (state.routines.isEmpty()) {
-                Text(
-                    "No routines for this robot. Routines are made in the Roborock app; once the server has them they show up here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Text("No routines for this robot yet.", style = MaterialTheme.typography.bodyMedium)
             } else {
                 state.routines.forEach { scene ->
                     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -1660,6 +1664,9 @@ private fun RoutinesSheetContent(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            IconButton(onClick = { onEdit(scene) }, enabled = !busy) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit ${scene.name}")
+                            }
                             FilledTonalButton(onClick = { onRun(scene) }, enabled = !busy) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1668,6 +1675,13 @@ private fun RoutinesSheetContent(
                         }
                     }
                 }
+            }
+        }
+        if (state is RoutinesState.Loaded) {
+            OutlinedButton(onClick = { onEdit(null) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("New routine")
             }
         }
     }
@@ -1939,7 +1953,7 @@ private fun RoomCleanModesEditor(
 }
 
 @Composable
-private fun ModeOptionSelector(label: String, options: List<String>, selectedIndex: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
+internal fun ModeOptionSelector(label: String, options: List<String>, selectedIndex: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
     val currentValue = options.getOrElse(selectedIndex) { "" }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

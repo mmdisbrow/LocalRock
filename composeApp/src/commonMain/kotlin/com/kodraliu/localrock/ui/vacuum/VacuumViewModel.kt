@@ -18,7 +18,16 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 import com.kodraliu.localrock.shared.vacuum.MapEditException
 import com.kodraliu.localrock.shared.vacuum.ProductCatalog
+import com.kodraliu.localrock.shared.vacuum.ROUTINE_CREATE_TAG_ID
+import com.kodraliu.localrock.shared.vacuum.ROUTINE_EDIT_TAG_ID
 import com.kodraliu.localrock.shared.vacuum.RoomType
+import com.kodraliu.localrock.shared.vacuum.RoutineArea
+import com.kodraliu.localrock.shared.vacuum.RoutineModes
+import com.kodraliu.localrock.shared.vacuum.RoutineStep
+import com.kodraliu.localrock.shared.vacuum.parseRoutine
+import com.kodraliu.localrock.shared.vacuum.routineParam
+import com.kodraliu.localrock.shared.vacuum.routineStepsProblem
+import com.kodraliu.localrock.shared.vacuum.routineTids
 import com.kodraliu.localrock.shared.vacuum.VoiceAssistant
 import com.kodraliu.localrock.shared.vacuum.VoiceInstallException
 import com.kodraliu.localrock.shared.vacuum.VoiceInstallState
@@ -88,6 +97,10 @@ class VacuumViewModel(
         combine(newFeatureSet, repository.robotNewFeatureInfo) { flags, info ->
             DockCapabilities(modelName, info?.toString() ?: serverFeatureInfo, flags)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, DockCapabilities(modelName, serverFeatureInfo, serverFeatureSet))
+    val routineModes: StateFlow<RoutineModes> =
+        combine(newFeatureSet, repository.robotNewFeatureInfo) { flags, info ->
+            RoutineModes(flags, info ?: serverFeatureInfo?.toLongOrNull())
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, RoutineModes(serverFeatureSet, serverFeatureInfo?.toLongOrNull()))
     val betaFeatureDefs: StateFlow<List<BetaFeatureDef>> = newFeatureSet
         .map { supportedBetaFeatures(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, supportedBetaFeatures(serverFeatureSet))
@@ -494,6 +507,45 @@ class VacuumViewModel(
         container.messages.success(routineRunMessage(scene.name, result))
     }
 
+    /**
+     * Saves [steps] as [scene], or as a new routine when [scene] is null. The robot first gives a tid
+     * to every rooms step whose rooms are new or reordered; [onSaved] runs once the server has it all.
+     */
+    fun saveRoutine(scene: Scene?, name: String, steps: List<RoutineStep>, onSaved: () -> Unit) = run { repo ->
+        val clean = validateRoutineName(name)
+        routineStepsProblem(steps)?.let { throw IllegalArgumentException(it) }
+        val known = scene?.let { parseRoutine(it.param) }?.tids.orEmpty()
+        val tids = routineTids(steps, known) { repo.registerRoutineRooms(it) }
+        val roomNames = repo.rooms.value.associate { it.id to it.name }
+        val tagId = if (scene == null) ROUTINE_CREATE_TAG_ID else ROUTINE_EDIT_TAG_ID
+        val param = routineParam(steps, tids, device.duid, tagId) { routineStepName(it, roomNames) }
+        if (scene == null) {
+            container.deviceRepository.createScene(clean, param)
+        } else {
+            container.deviceRepository.updateSceneSteps(scene.id, param)
+            if (clean != scene.name) container.deviceRepository.renameScene(scene.id, clean)
+        }
+        container.messages.success("\"$clean\" saved")
+        loadRoutines()
+        onSaved()
+    }
+
+    /** For a routine whose steps LocalRock can't edit (zones, per-room settings): only its name changes. */
+    fun renameRoutine(scene: Scene, name: String, onSaved: () -> Unit) = run {
+        val clean = validateRoutineName(name)
+        if (clean != scene.name) container.deviceRepository.renameScene(scene.id, clean)
+        container.messages.success("\"$clean\" saved")
+        loadRoutines()
+        onSaved()
+    }
+
+    fun deleteRoutine(scene: Scene, onDeleted: () -> Unit) = run {
+        container.deviceRepository.deleteScene(scene.id)
+        container.messages.success("\"${scene.name}\" deleted")
+        loadRoutines()
+        onDeleted()
+    }
+
     /** The room order a full clean follows on the loaded map; empty when none has been set. */
     fun defaultCleanOrder(): List<Int> =
         container.appSettings.cleanOrder(device.duid, repository.currentFloorFlag.value)
@@ -662,6 +714,15 @@ fun validateRoomName(name: String): String {
     if (clean.length > MAX_ROOM_NAME_LENGTH) throw MapEditException("Room names can be at most $MAX_ROOM_NAME_LENGTH characters")
     if (clean.startsWith("{") || clean.startsWith("[")) throw MapEditException("Room names can't start with { or [")
     return clean
+}
+
+fun validateRoutineName(name: String): String =
+    name.trim().ifEmpty { throw IllegalArgumentException("Enter a routine name") }
+
+/** What the official app shows for a step: its rooms in order, or the whole home. */
+internal fun routineStepName(step: RoutineStep, roomNames: Map<Int, String>): String = when (val area = step.area) {
+    RoutineArea.WholeHome -> "Whole home"
+    is RoutineArea.Rooms -> area.segments.joinToString(", ") { roomNames[it] ?: "Room $it" }
 }
 
 private fun describe(e: Throwable): String {

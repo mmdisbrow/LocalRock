@@ -11,6 +11,7 @@ import com.kodraliu.localrock.shared.model.Product
 import com.kodraliu.localrock.shared.model.Room
 import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.model.SceneRunResult
+import com.kodraliu.localrock.shared.vacuum.createSceneBody
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 class DeviceRepository(
     private val deviceApi: DeviceApi,
@@ -135,6 +137,28 @@ class DeviceRepository(
     suspend fun runScene(sceneId: Long): SceneRunResult {
         if (isDemo()) error("Routines can't be run in demo mode")
         return deviceApi.executeScene(sceneId)
+    }
+
+    /** Saves a new routine in the current home; [param] is built by [routineParam]. */
+    suspend fun createScene(name: String, param: JsonObject): Scene {
+        if (isDemo()) error("Routines can't be changed in demo mode")
+        val homeId = _home.value?.id ?: error("Home not loaded")
+        return deviceApi.createScene(createSceneBody(homeId, name, param))
+    }
+
+    suspend fun renameScene(sceneId: Long, name: String) {
+        if (isDemo()) error("Routines can't be changed in demo mode")
+        deviceApi.renameScene(sceneId, name)
+    }
+
+    suspend fun updateSceneSteps(sceneId: Long, param: JsonObject) {
+        if (isDemo()) error("Routines can't be changed in demo mode")
+        deviceApi.updateSceneParam(sceneId, param)
+    }
+
+    suspend fun deleteScene(sceneId: Long) {
+        if (isDemo()) error("Routines can't be changed in demo mode")
+        deviceApi.deleteScene(sceneId)
     }
 
     /** What the server last heard from [duid], or null in demo mode or when it has heard nothing. */

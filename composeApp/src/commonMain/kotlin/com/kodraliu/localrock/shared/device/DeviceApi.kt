@@ -13,13 +13,19 @@ import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.model.SceneRunResult
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.header
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.parameter
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
 import io.ktor.http.parameters
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
@@ -87,6 +93,27 @@ class DeviceApi(private val client: HttpClient) {
         val response: SceneRunResponse = resp.body()
         if (response.code != 200) throw DeviceApiException(response.code, response.msg)
         return response.result ?: response.data ?: SceneRunResult()
+    }
+
+    /** `POST /v2/user/scene` with [body] as JSON, the official app's create call (LocalRock #144). */
+    suspend fun createScene(body: JsonObject): Scene =
+        client.post("/v2/user/scene") { setBody(jsonText(body)) }.unwrapData()
+
+    /** A form field like the official app sends it. The server answers `data: null` since its #297. */
+    suspend fun renameScene(sceneId: Long, name: String) {
+        client.submitForm(
+            url = "/user/scene/$sceneId/name",
+            formParameters = parameters { append("name", name) },
+        ) { method = HttpMethod.Put }.requireSuccess()
+    }
+
+    /** Replaces the routine's steps with [param], the same object the create body carries as `param`. */
+    suspend fun updateSceneParam(sceneId: Long, param: JsonObject) {
+        client.put("/user/scene/$sceneId/param") { setBody(jsonText(param)) }.requireSuccess()
+    }
+
+    suspend fun deleteScene(sceneId: Long) {
+        client.delete("/user/scene/$sceneId").requireSuccess()
     }
 
     /** The robot's last-known state from the server, with its last map when [includeMap]. */
@@ -158,12 +185,23 @@ private data class SceneRunResponse(
 
 class DeviceApiException(val responseCode: Int, message: String) : RuntimeException(message)
 
+/** The body exactly as the Hawk signature hashes it, which a serializer-encoded body is not yet when signed. */
+private fun jsonText(body: JsonObject) = TextContent(body.toString(), ContentType.Application.Json)
+
 /**
  * Reads the `{code, msg, data}` envelope before `data` is decoded as [T]: an error reply (e.g. 401
  * authentication_required) carries a different `data`, and decoding it as [T] up front would hide
  * the server's own message behind a "fields are required" serialization error.
  */
 private suspend inline fun <reified T> HttpResponse.unwrapData(): T {
+    val envelope = requireSuccess()
+    val data = envelope.data
+        ?: throw DeviceApiException(envelope.code, "HTTP ${status.value}, code ${envelope.code}: response contained no data")
+    return ProdJson.decodeFromJsonElement<T>(data)
+}
+
+/** The envelope of a reply that says the call worked, whatever its `data`; anything else is thrown. */
+private suspend fun HttpResponse.requireSuccess(): DataEnvelope {
     val httpStatus = status.value
     val text = bodyAsText()
     val envelope = try {
@@ -174,7 +212,5 @@ private suspend inline fun <reified T> HttpResponse.unwrapData(): T {
     if (envelope.code != 200 || !status.isSuccess()) {
         throw DeviceApiException(envelope.code, "HTTP $httpStatus, code ${envelope.code}: ${serverErrorText(envelope.msg, envelope.data)}")
     }
-    val data = envelope.data
-        ?: throw DeviceApiException(envelope.code, "HTTP $httpStatus, code ${envelope.code}: response contained no data")
-    return ProdJson.decodeFromJsonElement<T>(data)
+    return envelope
 }
