@@ -161,12 +161,14 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
 import com.kodraliu.localrock.shared.webrtc.liveViewSupported
 import androidx.compose.material.icons.filled.Videocam
 import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.notify.CLEANING_STATES
 import com.kodraliu.localrock.shared.vacuum.CleanProgress
+import com.kodraliu.localrock.shared.vacuum.DETAIL_MAP_POLL_MS
 import com.kodraliu.localrock.shared.vacuum.DockCapabilities
 import com.kodraliu.localrock.shared.http.currentEpochSeconds
 import kotlinx.datetime.Instant
@@ -255,6 +257,10 @@ fun VacuumDetailScreen(
     val supportsCleanEfficiency by viewModel.supportsCleanEfficiency.collectAsState()
     val supportsPetSearch by viewModel.supportsPetSearch.collectAsState()
     val liveMap by viewModel.repository.parsedMap.collectAsState()
+    LifecycleStartEffect(viewModel.repository) {
+        viewModel.repository.setLiveMapRate(true, DETAIL_MAP_POLL_MS)
+        onStopOrDispose { viewModel.repository.setLiveMapRate(false, DETAIL_MAP_POLL_MS) }
+    }
     val lastKnown by viewModel.lastKnown.collectAsState()
     val lastKnownMap by viewModel.lastKnownMap.collectAsState()
     // A robot carried to its dock keeps its old map position until it re-localizes, so draw it at the charger.
