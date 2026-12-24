@@ -1090,6 +1090,7 @@ internal fun VacuumMapImage(
     val bounds = remember(identity) { map.contentBoundsNorm() }
     val mapViewport = providedMapViewport ?: remember { LiveMapViewport() }
     LaunchedEffect(identity, is3D) { mapViewport.frameIfNeeded(identity to is3D) }
+    val robot = rememberRobotOnMap(map, identity)
     // The gesture handlers outlive a live update, so they read the current map and view, not the ones they started with.
     val currentMap by rememberUpdatedState(map)
     val currentBitmap by rememberUpdatedState(bitmap)
@@ -1175,7 +1176,7 @@ internal fun VacuumMapImage(
             selectionBitmap?.let { drawMapLayer(it, view, 0f, quality) }
             drawFloorPlanStrokes(floorShapes, view, scale)
             drawMapLayer(overlayBitmap, view, 0f, quality)
-            drawRouteAndMarkers(map, view, scale, darkMap, faintRoute)
+            drawRouteAndMarkers(map, robot.shown, view, scale, darkMap, faintRoute)
             if (is3D && walls != null) {
                 val (wallSide, wallTop) = walls
                 // Walls rise by stacking the wall layer at climbing heights, then capping it with the
