@@ -309,7 +309,7 @@ tests/                  # protocol/contract fixtures & tests
 | RSA (onboarding crypto) | Yes | Yes |
 | Phone Wi‑Fi pairing (Add vacuum) | Yes | Yes |
 
-**Map editor note:** on a multi‑level robot, zones, walls, carpets and thresholds are saved to the map the robot has **loaded**. To edit another floor, load it under Maps first. If the robot doesn't report which map is loaded, those tools stay disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet.
+**Map editor note:** on a multi‑level robot, zones, walls, carpets and thresholds are saved to the map the robot has **loaded**. To edit another floor, load it under Maps first. If the robot doesn't report which map is loaded, those tools stay disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet. The robot has no round no‑go zone, so LocalRock saves one as four overlapping boxes and shows them as one shape.
 
 **Camera live view note:** off by default on both platforms — see [Camera live view](#camera-live-view).
 

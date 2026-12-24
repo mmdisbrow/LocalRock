@@ -131,6 +131,8 @@ import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
 import com.kodraliu.localrock.shared.vacuum.map.ZoneKind
+import com.kodraliu.localrock.shared.vacuum.map.noGoForRobot
+import com.kodraliu.localrock.shared.vacuum.map.outlineMm
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
@@ -179,14 +181,15 @@ private val FLOOR_CHOICES = listOf(
 )
 
 private fun zoneColor(kind: ZoneKind) = when (kind) {
-    ZoneKind.NO_GO -> NO_GO_COLOR
+    ZoneKind.NO_GO, ZoneKind.NO_GO_ROUND -> NO_GO_COLOR
     ZoneKind.NO_MOP -> NO_MOP_COLOR
     ZoneKind.CARPET -> CARPET_COLOR
     ZoneKind.THRESHOLD, ZoneKind.ERASER -> THRESHOLD_COLOR
 }
 
-/** Zones that count towards save_map's vertex limit (carpets and thresholds have their own commands). */
-private fun List<MapZone>.restrictionZones() = filter { it.kind == ZoneKind.NO_GO || it.kind == ZoneKind.NO_MOP }
+/** save_map points these shapes take up (carpets and thresholds have their own commands). */
+private fun restrictionVertices(walls: List<VirtualWall>, zones: List<MapZone>) =
+    restrictionVertexCount(walls.size, zones.noGoForRobot().size + zones.count { it.kind == ZoneKind.NO_MOP })
 
 /**
  * Map editor with two modes.
@@ -261,7 +264,7 @@ fun MapEditScreen(
     LaunchedEffect(parsedMap, dirty) {
         val pm = parsedMap
         if (!dirty && pm != null) {
-            zones = pm.noGoZones + pm.noMopZones + pm.carpetAreas + pm.thresholds
+            zones = pm.noGoShapes + pm.noMopZones + pm.carpetAreas + pm.thresholds
             walls = pm.virtualWalls
             selection = null
         }
@@ -291,8 +294,8 @@ fun MapEditScreen(
     }
     val saveBlocker = if (floorMapsLoaded) pm?.let { restrictionSaveBlocker(it, mapIndex) } else null
     val restrictionsChanged = pm != null &&
-        !restrictionsMatch(pm, zones.filter { it.kind == ZoneKind.NO_GO }, pm.noMopZones, walls)
-    val vertices = restrictionVertexCount(walls.size, zones.restrictionZones().size)
+        !restrictionsMatch(pm, zones.noGoForRobot(), pm.noMopZones, walls)
+    val vertices = restrictionVertices(walls, zones)
 
     LaunchedEffect(notice) {
         if (notice?.isError == false) {
@@ -378,7 +381,7 @@ fun MapEditScreen(
             val deleteEnabled = editable && when (val sel = selection) {
                 is Selection.Wall -> saveBlocker == null
                 is Selection.Zone -> when (zones.getOrNull(sel.index)?.kind) {
-                    ZoneKind.NO_GO -> saveBlocker == null
+                    ZoneKind.NO_GO, ZoneKind.NO_GO_ROUND -> saveBlocker == null
                     ZoneKind.CARPET, ZoneKind.THRESHOLD -> indexBlocker == null
                     ZoneKind.NO_MOP, ZoneKind.ERASER, null -> false
                 }
@@ -390,12 +393,12 @@ fun MapEditScreen(
                 // Sized to what is on screen so the handles never crowd together when zoomed out.
                 val side = viewport.newShapeSizeMm(pm)
                 val half = side / 2
-                val restrictionLimitHit = when (t) {
-                    Tool.NO_GO -> restrictionVertexCount(walls.size, zones.restrictionZones().size + 1) > MAX_RESTRICTION_VERTICES
-                    Tool.WALL -> restrictionVertexCount(walls.size + 1, zones.restrictionZones().size) > MAX_RESTRICTION_VERTICES
-                    else -> false
+                val added = when (t) {
+                    Tool.NO_GO -> restrictionVertexCount(walls = 0, zones = 1)
+                    Tool.WALL -> restrictionVertexCount(walls = 1, zones = 0)
+                    else -> 0
                 }
-                if (restrictionLimitHit) {
+                if (added > 0 && vertices + added > MAX_RESTRICTION_VERTICES) {
                     notice = Notice("The robot stores at most $MAX_RESTRICTION_VERTICES zone and wall points. Remove one first.", true)
                     return
                 }
@@ -553,7 +556,7 @@ fun MapEditScreen(
     }
 
     if (showSaveConfirm) {
-        val noGo = zones.count { it.kind == ZoneKind.NO_GO }
+        val noGo = zones.count { it.kind == ZoneKind.NO_GO || it.kind == ZoneKind.NO_GO_ROUND }
         val carpets = zones.count { it.kind == ZoneKind.CARPET }
         val thresholds = zones.count { it.kind == ZoneKind.THRESHOLD }
         AlertDialog(
@@ -569,7 +572,7 @@ fun MapEditScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showSaveConfirm = false
-                    val noGoZones = zones.filter { it.kind == ZoneKind.NO_GO }
+                    val noGoZones = zones.noGoForRobot()
                     val carpetAreas = zones.filter { it.kind == ZoneKind.CARPET }
                     val thresholdStrips = zones.filter { it.kind == ZoneKind.THRESHOLD }
                     val savedWalls = walls
@@ -925,19 +928,11 @@ private fun EditorCanvas(
                 val dimmed = mode == EditMode.ROOMS
 
                 zones.forEachIndexed { i, zone ->
-                    val path = Path().apply {
-                        if (zone.isRoundCarpet) {
-                            val a = map.mmToCanvas(zone.minXmm, zone.minYmm, w, h)
-                            val b = map.mmToCanvas(zone.maxXmm, zone.maxYmm, w, h)
-                            addOval(Rect(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)))
-                        } else {
-                            val c0 = map.mmToCanvas(zone.x0, zone.y0, w, h); moveTo(c0.x, c0.y)
-                            val c1 = map.mmToCanvas(zone.x1, zone.y1, w, h); lineTo(c1.x, c1.y)
-                            val c2 = map.mmToCanvas(zone.x2, zone.y2, w, h); lineTo(c2.x, c2.y)
-                            val c3 = map.mmToCanvas(zone.x3, zone.y3, w, h); lineTo(c3.x, c3.y)
-                            close()
-                        }
-                    }
+                    val path = if (zone.isRoundCarpet) {
+                        val a = map.mmToCanvas(zone.minXmm, zone.minYmm, w, h)
+                        val b = map.mmToCanvas(zone.maxXmm, zone.maxYmm, w, h)
+                        Path().apply { addOval(Rect(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))) }
+                    } else polygonPath(zone.outlineMm().map { (x, y) -> map.mmToCanvas(x, y, w, h) })
                     val c = zoneColor(zone.kind)
                     val selected = selection == Selection.Zone(i)
                     drawPath(path, c.copy(alpha = if (dimmed) 0.12f else 0.25f))
@@ -1196,6 +1191,7 @@ private fun ToolTile(label: String, icon: ImageVector, color: Color, enabled: Bo
 private fun kindTitle(kind: ZoneKind?, round: Boolean = false) = when (kind) {
     null -> "Wall"
     ZoneKind.NO_GO -> "No-go zone"
+    ZoneKind.NO_GO_ROUND -> "Round no-go zone"
     ZoneKind.NO_MOP -> "No-mop zone"
     ZoneKind.CARPET -> if (round) "Round carpet" else "Carpet"
     ZoneKind.THRESHOLD -> "Threshold"
@@ -1210,6 +1206,7 @@ private fun kindHelp(kind: ZoneKind?, round: Boolean = false) = when {
 private fun kindHelpFor(kind: ZoneKind?) = when (kind) {
     null, ZoneKind.THRESHOLD -> "Drag to move, drag the ends to reshape."
     ZoneKind.NO_GO, ZoneKind.CARPET -> "Drag to move. Corners resize, the knob rotates."
+    ZoneKind.NO_GO_ROUND -> "Drag to move. Corners resize."
     ZoneKind.NO_MOP, ZoneKind.ERASER -> "Set in the Roborock app. LocalRock can't change it yet."
 }
 
@@ -1468,8 +1465,8 @@ private val ROTATE_HANDLE_DISTANCE = 36.dp
  * Round carpets only move: the map stores them as a bounding square plus a flag, and what the robot
  * makes of a stretched or rotated one has not been captured.
  */
-private fun canRotateOrResize(zone: MapZone) =
-    zone.kind == ZoneKind.NO_GO || (zone.kind == ZoneKind.CARPET && !zone.isRoundCarpet)
+private fun canResize(zone: MapZone) =
+    zone.kind == ZoneKind.NO_GO || zone.kind == ZoneKind.NO_GO_ROUND || (zone.kind == ZoneKind.CARPET && !zone.isRoundCarpet)
 
 /** Screen positions of the selected shape's handles. */
 private fun dragHandles(
@@ -1495,14 +1492,15 @@ private fun dragHandles(
                     val (a, b) = z.thresholdCenterLine()
                     listOf(DragTarget.LineEnd(0) to screen(a.first, a.second), DragTarget.LineEnd(1) to screen(b.first, b.second))
                 }
-                canRotateOrResize(z) -> {
+                canResize(z) -> {
                     val corners = z.corners().map { (x, y) -> screen(x, y) }
+                    val resize = corners.mapIndexed { i, at -> DragTarget.ZoneCorner(i) as DragTarget to at }
+                    if (z.kind == ZoneKind.NO_GO_ROUND) return resize
                     val (cxMm, cyMm) = z.center()
                     val c = screen(cxMm.toInt(), cyMm.toInt())
                     val mid = (corners[0] + corners[1]) / 2f
                     val dir = (mid - c).let { d -> if (d.getDistance() < 1f) Offset(0f, -1f) else d / d.getDistance() }
-                    corners.mapIndexed { i, at -> DragTarget.ZoneCorner(i) as DragTarget to at } +
-                        (DragTarget.ZoneRotate to mid + dir * rotateDistancePx)
+                    resize + (DragTarget.ZoneRotate to mid + dir * rotateDistancePx)
                 }
                 else -> emptyList()
             }
@@ -1582,7 +1580,8 @@ private fun applyEdit(
                 DragTarget.Body -> z.translated(dx, dy)
                 is DragTarget.ZoneCorner -> {
                     val (cx, cy) = z.corners()[target.index]
-                    z.resizedFromCorner(target.index, cx + dx, cy + dy, MIN_SHAPE_MM)
+                    if (z.kind == ZoneKind.NO_GO_ROUND) z.resizedSquareFromCorner(target.index, cx + dx, cy + dy, MIN_SHAPE_MM)
+                    else z.resizedFromCorner(target.index, cx + dx, cy + dy, MIN_SHAPE_MM)
                 }
                 DragTarget.ZoneRotate -> {
                     val (cx, cy) = z.center()
