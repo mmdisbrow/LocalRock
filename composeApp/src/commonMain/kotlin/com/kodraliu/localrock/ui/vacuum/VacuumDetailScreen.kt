@@ -161,12 +161,14 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
 import com.kodraliu.localrock.shared.webrtc.liveViewSupported
 import androidx.compose.material.icons.filled.Videocam
 import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.notify.CLEANING_STATES
 import com.kodraliu.localrock.shared.vacuum.CleanProgress
+import com.kodraliu.localrock.shared.vacuum.DETAIL_MAP_POLL_MS
 import com.kodraliu.localrock.shared.vacuum.DockCapabilities
 import com.kodraliu.localrock.shared.http.currentEpochSeconds
 import kotlinx.datetime.Instant
@@ -255,6 +257,10 @@ fun VacuumDetailScreen(
     val supportsCleanEfficiency by viewModel.supportsCleanEfficiency.collectAsState()
     val supportsPetSearch by viewModel.supportsPetSearch.collectAsState()
     val liveMap by viewModel.repository.parsedMap.collectAsState()
+    LifecycleStartEffect(viewModel.repository) {
+        viewModel.repository.setLiveMapRate(true, DETAIL_MAP_POLL_MS)
+        onStopOrDispose { viewModel.repository.setLiveMapRate(false, DETAIL_MAP_POLL_MS) }
+    }
     val lastKnown by viewModel.lastKnown.collectAsState()
     val lastKnownMap by viewModel.lastKnownMap.collectAsState()
     // A robot carried to its dock keeps its old map position until it re-localizes, so draw it at the charger.
@@ -1084,6 +1090,7 @@ internal fun VacuumMapImage(
     val bounds = remember(identity) { map.contentBoundsNorm() }
     val mapViewport = providedMapViewport ?: remember { LiveMapViewport() }
     LaunchedEffect(identity, is3D) { mapViewport.frameIfNeeded(identity to is3D) }
+    val robot = rememberRobotOnMap(map, identity)
     // The gesture handlers outlive a live update, so they read the current map and view, not the ones they started with.
     val currentMap by rememberUpdatedState(map)
     val currentBitmap by rememberUpdatedState(bitmap)
@@ -1169,7 +1176,7 @@ internal fun VacuumMapImage(
             selectionBitmap?.let { drawMapLayer(it, view, 0f, quality) }
             drawFloorPlanStrokes(floorShapes, view, scale)
             drawMapLayer(overlayBitmap, view, 0f, quality)
-            drawRouteAndMarkers(map, view, scale, darkMap, faintRoute)
+            drawRouteAndMarkers(map, robot.shown, view, scale, darkMap, faintRoute)
             if (is3D && walls != null) {
                 val (wallSide, wallTop) = walls
                 // Walls rise by stacking the wall layer at climbing heights, then capping it with the

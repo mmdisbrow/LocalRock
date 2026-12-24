@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.kodraliu.localrock.shared.vacuum.CAMERA_MAP_POLL_MS
 import com.kodraliu.localrock.shared.vacuum.VacuumStateCodes
 import com.kodraliu.localrock.shared.vacuum.camera.CameraMotionController
 import com.kodraliu.localrock.shared.vacuum.camera.CameraCredentialEntry
@@ -76,8 +77,8 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
     val dockedNow by rememberUpdatedState(docked)
     LaunchedEffect(ready) { if (!ready) motion.release() }
     DisposableEffect(viewModel) {
-        viewModel.repository.setLiveMapRate(true)
-        onDispose { viewModel.repository.setLiveMapRate(false) }
+        viewModel.repository.setLiveMapRate(true, CAMERA_MAP_POLL_MS)
+        onDispose { viewModel.repository.setLiveMapRate(false, CAMERA_MAP_POLL_MS) }
     }
     val diagnostics by live.diagnostics.collectAsState()
     val confirmedQuality by live.quality.collectAsState()

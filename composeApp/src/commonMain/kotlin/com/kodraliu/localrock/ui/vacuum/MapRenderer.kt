@@ -560,9 +560,9 @@ private fun drawOverlays(canvas: Canvas, map: ParsedMap, palette: MapPalette, dr
 }
 
 // Square dock, round robot: the two markers stay distinguishable without relying on colour.
-private fun drawMarkers(canvas: Canvas, map: ParsedMap, palette: MapPalette, yaw: Float = 0f, squash: Float = 1f) {
+private fun drawMarkers(canvas: Canvas, map: ParsedMap, palette: MapPalette, robot: ParsedMapPoint? = map.robotMm, yaw: Float = 0f, squash: Float = 1f) {
     map.chargerMm?.let { p -> upright(canvas, map, p, yaw, squash) { drawMarker(canvas, map, p, palette.charger, palette.markerRing, square = true) } }
-    map.robotMm?.let { p -> upright(canvas, map, p, yaw, squash) { drawMarker(canvas, map, p, palette.robot, palette.markerRing, square = false, headingDegrees = p.angle + 180f) } }
+    robot?.let { p -> upright(canvas, map, p, yaw, squash) { drawMarker(canvas, map, p, palette.robot, palette.markerRing, square = false, headingDegrees = p.angle + 180f) } }
 }
 
 /** Draws a marker undoing the map's turn and tilt around its own spot, so it stays upright on screen. */
@@ -579,17 +579,17 @@ private inline fun upright(canvas: Canvas, map: ParsedMap, point: ParsedMapPoint
 }
 
 /**
- * The route and the two markers, drawn straight to the screen so they stay sharp at any zoom; [scale] is layer pixels per cell.
+ * The route up to [robot] and the two markers, drawn straight to the screen so they stay sharp at any zoom; [scale] is layer pixels per cell.
  */
-internal fun DrawScope.drawRouteAndMarkers(map: ParsedMap, view: MapView, scale: Int, dark: Boolean, faintRoute: Boolean = false) {
+internal fun DrawScope.drawRouteAndMarkers(map: ParsedMap, robot: ShownRobot?, view: MapView, scale: Int, dark: Boolean, faintRoute: Boolean = false) {
     val palette = if (dark) DarkPalette else LightPalette
     withTransform({
         // The same matrix as the floor, so the route lies on the rooms it ran over at any heading and tilt.
         transform(view.layerMatrix(0f))
         scale(scale.toFloat(), scale.toFloat(), Offset.Zero)
     }) {
-        if (map.pathMm.size >= 2) drawPath(drawContext.canvas, map, palette, faint = faintRoute)
-        drawMarkers(drawContext.canvas, map, palette, view.yawDegrees, view.squash)
+        if (map.pathMm.size >= 2) drawPath(drawContext.canvas, map, palette, faint = faintRoute, end = robot?.along)
+        drawMarkers(drawContext.canvas, map, palette, robot?.at, view.yawDegrees, view.squash)
     }
 }
 
@@ -625,12 +625,15 @@ private fun drawWall(canvas: Canvas, map: ParsedMap, wall: VirtualWall) {
     })
 }
 
-private fun drawPath(canvas: Canvas, map: ParsedMap, palette: MapPalette, faint: Boolean = false) {
+/** [end] is the route index to stop at, between two points if need be; null draws the whole route. */
+private fun drawPath(canvas: Canvas, map: ParsedMap, palette: MapPalette, faint: Boolean = false, end: Float? = null) {
     val main = Path()
     val wash = Path()
     var kind = -1
     var started = false
-    for ((i, point) in map.pathMm.withIndex()) {
+    for ((i, logged) in map.pathMm.withIndex()) {
+        if (end != null && i >= end + 1f) break
+        val point = if (end != null && i > end) map.pathMm.pointAlong(end) else logged
         val flag = map.pathFlags.getOrElse(i) { 0 }
         // As the app's route parser does: only bit 1 is a wash trip; bits 3 and 4 stay on the main route.
         val now = if (flag and 0b10 != 0) 2 else 0

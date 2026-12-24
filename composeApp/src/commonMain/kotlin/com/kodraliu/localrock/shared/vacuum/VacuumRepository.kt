@@ -347,15 +347,14 @@ class VacuumRepository(
 
 
     @kotlin.concurrent.Volatile
-    private var liveMapViewers = 0
+    private var liveMapRates = emptyList<Long>()
 
     /**
-     * A screen that shows the map calls this with true while it is open and false when it closes, so the
-     * robot's icon keeps up while the robot is moving. Only the camera live view uses it; the detail screen
-     * keeps the normal rate. Overlapping callers are counted.
+     * A screen that shows the map calls this with true while it is on screen and false when it leaves, so the
+     * robot's icon keeps up while the robot is moving. When several do, the shortest [everyMs] applies.
      */
-    fun setLiveMapRate(on: Boolean) {
-        liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
+    fun setLiveMapRate(on: Boolean, everyMs: Long) {
+        liveMapRates = if (on) liveMapRates + everyMs else liveMapRates - everyMs
     }
 
     private suspend fun waitForNextMapPoll(loaded: Boolean, lastFailed: Boolean) {
@@ -368,8 +367,8 @@ class VacuumRepository(
             // should get a live map right away.
             if (!startedActive && active) break
             val normalMs = mapPollNormalIntervalMs(loaded = loaded, lastFailed = lastFailed, active = active)
-            val live = liveMapViewers > 0 && active
-            if (waited >= mapPollIntervalMs(live, normalMs)) break
+            val liveMs = if (active) liveMapRates.minOrNull() else null
+            if (waited >= (liveMs ?: normalMs)) break
             if (withTimeoutOrNull(250) { mapPollWake.receive() } != null) break
             waited += 250
         }
@@ -2059,7 +2058,9 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
 }
 
 
-internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
+/** How often a map on screen is asked for while the robot moves: over the camera view, and on the detail screen. */
+internal const val CAMERA_MAP_POLL_MS = 1_200L
+internal const val DETAIL_MAP_POLL_MS = 2_000L
 
 /**
  * Normal (non-live-view) interval before the next map poll. Any failed fetch retries quickly even

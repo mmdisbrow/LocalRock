@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -320,6 +321,45 @@ class MapRefreshRecoveryTest {
             robotState.value = VacuumStateCodes.CLEANING
             withTimeout(2_000L) { repo.status.first { it.state == VacuumStateCodes.CLEANING } }
             withTimeout(3_000L) { repo.mapBytes.first { it?.decodeToString() == "map-2" } }
+        }
+    }
+
+    @Test
+    fun mapOnScreenIsAskedForAtItsOwnRateOnlyWhileTheRobotMoves() = runTest {
+        val mapRequests = Counter()
+        val robotState = Counter(VacuumStateCodes.CLEANING)
+        withAttachedRepo(
+            pollIntervalMs = 200L,
+            onPublish = { rpc, sendReply ->
+                when (rpc.method) {
+                    "get_status" -> sendReply(encodeStatusReply(rpc, state = robotState.value))
+                    "get_map_v1" -> sendReply(encodeMapReply(rpc, "map-${mapRequests.incrementAndGet()}"))
+                }
+            },
+        ) { _, _, repo ->
+            suspend fun requestsIn(ms: Long): Int {
+                val before = mapRequests.value
+                delay(ms)
+                return mapRequests.value - before
+            }
+            withTimeout(2_000L) { repo.status.first { it.state == VacuumStateCodes.CLEANING } }
+            withTimeout(2_000L) { repo.mapBytes.first { it != null } }
+            delay(500L) // learning that the robot is cleaning asks for one more map
+            assertEquals(0, requestsIn(1_000L), "normal rate")
+
+            repo.setLiveMapRate(true, 60_000L)
+            repo.setLiveMapRate(true, 250L)
+            assertTrue(requestsIn(1_500L) >= 2, "the shortest rate on screen applies")
+
+            repo.setLiveMapRate(false, 250L)
+            delay(300L)
+            assertEquals(0, requestsIn(1_000L), "that screen left")
+
+            repo.setLiveMapRate(true, 250L)
+            robotState.value = VacuumStateCodes.CHARGING
+            withTimeout(2_000L) { repo.status.first { it.state == VacuumStateCodes.CHARGING } }
+            delay(300L)
+            assertEquals(0, requestsIn(1_000L), "robot docked")
         }
     }
 
