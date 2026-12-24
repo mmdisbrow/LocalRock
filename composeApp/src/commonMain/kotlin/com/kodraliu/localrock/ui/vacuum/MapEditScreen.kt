@@ -125,18 +125,26 @@ import com.kodraliu.localrock.shared.vacuum.restrictionsMatch
 import com.kodraliu.localrock.shared.vacuum.thresholdStrip
 import com.kodraliu.localrock.shared.vacuum.saveMapIndex
 import com.kodraliu.localrock.shared.vacuum.restrictionVertexCount
+import com.kodraliu.localrock.shared.vacuum.suggestZones
 import com.kodraliu.localrock.shared.vacuum.unsupportedMapEditNote
+import com.kodraliu.localrock.shared.vacuum.ZoneSuggestion
 import com.kodraliu.localrock.shared.vacuum.map.FloorMaterial
 import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
+import com.kodraliu.localrock.shared.vacuum.map.ParsedMapPoint
 import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
 import com.kodraliu.localrock.shared.vacuum.map.ZoneKind
+import com.kodraliu.localrock.shared.vacuum.map.centerXmm
+import com.kodraliu.localrock.shared.vacuum.map.centerYmm
 import com.kodraliu.localrock.shared.vacuum.map.noGoForRobot
 import com.kodraliu.localrock.shared.vacuum.map.outlineMm
+import com.kodraliu.localrock.shared.vacuum.map.roomAtMm
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -253,6 +261,8 @@ fun MapEditScreen(
     var roomAction by remember { mutableStateOf<RoomAction>(RoomAction.None) }
     var pendingSplit by remember { mutableStateOf<PendingSplit?>(null) }
     var pendingMerge by remember { mutableStateOf<PendingMerge?>(null) }
+    var suggestions by remember { mutableStateOf<List<ZoneSuggestion>>(emptyList()) }
+    var suggestProgress by remember { mutableStateOf<String?>(null) }
 
     var working by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
@@ -284,6 +294,7 @@ fun MapEditScreen(
     // shapes do, so a map the robot loads mid-edit can't receive this map's zones.
     var editedMapIndex by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(mapIndex, dirty) { if (!dirty) editedMapIndex = mapIndex }
+    LaunchedEffect(mapIndex) { suggestions = emptyList() }
     // Carpets and thresholds only need the map index; no-go zones and walls also need save_map to
     // be safe on this map.
     // Until the robot's map list arrives nothing is blocked for drawing; only Save waits for it.
@@ -304,17 +315,30 @@ fun MapEditScreen(
         }
     }
 
-    fun runEdit(successText: String, block: suspend () -> String?) {
+    fun runEdit(successText: String?, block: suspend () -> String?) {
         scope.launch {
             working = true
             notice = null
             try {
-                notice = Notice(block() ?: successText, isError = false)
+                notice = (block() ?: successText)?.let { Notice(it, isError = false) }
             } catch (e: Throwable) {
                 notice = Notice(e.message ?: "Something went wrong", isError = true)
             } finally {
                 working = false
             }
+        }
+    }
+
+    fun findSuggestions(map: ParsedMap, mapFlag: Int) = runEdit(successText = null) {
+        try {
+            suggestProgress = "Reading past cleans"
+            val cleans = repository.fetchPastCleans(mapFlag) { read, total ->
+                suggestProgress = "Checking clean ${read + 1} of $total"
+            }
+            suggestions = withContext(Dispatchers.Default) { suggestZones(cleans, zones, map.chargerMm) }
+            if (suggestions.isEmpty()) noSuggestionText(cleans.size) else null
+        } finally {
+            suggestProgress = null
         }
     }
 
@@ -427,6 +451,27 @@ fun MapEditScreen(
                 notice = null
             }
 
+            fun accept(suggestion: ZoneSuggestion) {
+                when (suggestion) {
+                    is ZoneSuggestion.Add -> {
+                        if (restrictionVertices(walls, zones + suggestion.zone) > MAX_RESTRICTION_VERTICES) {
+                            val needed = restrictionVertices(emptyList(), listOf(suggestion.zone))
+                            notice = Notice("A round zone takes $needed of the robot's $MAX_RESTRICTION_VERTICES zone and wall points. Remove something first.", true)
+                            return
+                        }
+                        zones = zones + suggestion.zone
+                        selection = Selection.Zone(zones.lastIndex)
+                    }
+                    is ZoneSuggestion.Remove -> zones = zones - suggestion.zone
+                }
+                suggestions = suggestions - suggestion
+                dirty = true
+                notice = null
+            }
+
+            // One at a time, and out of the way while a shape is being edited.
+            val suggestion = suggestions.firstOrNull().takeIf { mode == EditMode.RESTRICTIONS && selection == null }
+
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 EditorCanvas(
                     map = pm,
@@ -434,6 +479,7 @@ fun MapEditScreen(
                     zones = zones,
                     walls = walls,
                     selection = selection,
+                    suggested = suggestion?.zone,
                     selectedRoom = selectedRoom,
                     roomAction = roomAction,
                     viewport = viewport,
@@ -512,11 +558,22 @@ fun MapEditScreen(
                 when (mode) {
                     EditMode.RESTRICTIONS -> {
                         val sel = selection
-                        if (sel == null) {
+                        if (suggestion != null) {
+                            SuggestionBar(
+                                suggestion = suggestion,
+                                room = pm.roomAtMm(ParsedMapPoint(suggestion.zone.centerXmm, suggestion.zone.centerYmm))?.name,
+                                enabled = toolEnabled(Tool.NO_GO),
+                                onAccept = { accept(suggestion) },
+                                onSkip = { suggestions = suggestions - suggestion },
+                            )
+                        } else if (sel == null) {
                             ToolDock(toolEnabled = ::toolEnabled, onAdd = ::addShape, vertices = vertices,
                                 note = unsupportedMapEditNote(unsupportedKinds),
                                 unsupportedReason = ::unsupportedReason,
                                 onUnsupported = { notice = Notice(it, isError = false) },
+                                suggestProgress = suggestProgress,
+                                onSuggest = if (mapIndex != null && toolEnabled(Tool.NO_GO))
+                                    ({ findSuggestions(pm, mapIndex) }) else null,
                                 furnitureVisible = furnitureSupport == FurnitureSupport.SUPPORTED,
                                 furnitureEnabled = editable && !dirty && !furnitureChecking &&
                                     furnitureSupport == FurnitureSupport.SUPPORTED,
@@ -713,6 +770,7 @@ private fun EditorCanvas(
     zones: List<MapZone>,
     walls: List<VirtualWall>,
     selection: Selection?,
+    suggested: MapZone?,
     selectedRoom: Int?,
     roomAction: RoomAction,
     viewport: MapViewport,
@@ -949,10 +1007,18 @@ private fun EditorCanvas(
                     )
                 }
 
+                val dash = PathEffect.dashPathEffect(floatArrayOf(12f / scale, 6f / scale))
+                suggested?.let { zone ->
+                    val path = polygonPath(zone.outlineMm().map { (x, y) -> map.mmToCanvas(x, y, w, h) })
+                    // Dashes on a white line read on every room tint and on top of an existing zone.
+                    drawPath(path, zoneColor(zone.kind).copy(alpha = 0.25f))
+                    drawPath(path, Color.White, style = Stroke(stroke * 2.5f))
+                    drawPath(path, zoneColor(zone.kind), style = Stroke(stroke * 2.5f, pathEffect = dash))
+                }
+
                 val s = dragStart
                 val e = dragEnd
                 if (s != null && e != null) {
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(12f / scale, 6f / scale))
                     drawLine(
                         color = SPLIT_COLOR,
                         start = s, end = e, strokeWidth = stroke * 1.5f, cap = StrokeCap.Round, pathEffect = dash,
@@ -1113,7 +1179,7 @@ private val TOOL_SPECS = listOf(
 private fun ToolDock(toolEnabled: (Tool) -> Boolean, onAdd: (Tool) -> Unit, vertices: Int,
     furnitureVisible: Boolean, furnitureEnabled: Boolean, furnitureSupportMessage: String?,
     onRetryFurniture: (() -> Unit)?,
-    onFurniture: () -> Unit, note: String? = null,
+    onFurniture: () -> Unit, note: String? = null, suggestProgress: String? = null, onSuggest: (() -> Unit)? = null,
     unsupportedReason: (Tool) -> String? = { null }, onUnsupported: (String) -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1135,6 +1201,9 @@ private fun ToolDock(toolEnabled: (Tool) -> Boolean, onAdd: (Tool) -> Unit, vert
                     onClick = { if (reason != null) onUnsupported(reason) else onAdd(spec.tool) },
                 )
             }
+        }
+        FilledTonalButton(onClick = { onSuggest?.invoke() }, enabled = onSuggest != null, modifier = Modifier.fillMaxWidth()) {
+            Text(suggestProgress ?: "Suggest zones from past cleans")
         }
         if (furnitureVisible) Text("Furniture editing requires a single saved map and is limited to the first map.",
             style = MaterialTheme.typography.bodySmall)
@@ -1233,6 +1302,20 @@ private fun ShapeBar(kind: ZoneKind?, round: Boolean, canEdit: Boolean, onDelete
             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Done")
+        }
+    }
+}
+
+/** Replaces the tool dock while a suggestion is shown on the map: what was found, and what to do about it. */
+@Composable
+private fun SuggestionBar(suggestion: ZoneSuggestion, room: String?, enabled: Boolean, onAccept: () -> Unit, onSkip: () -> Unit) {
+    val text = suggestionText(suggestion, room)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(text.title, style = MaterialTheme.typography.titleSmall)
+        Text(text.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            TextButton(onClick = onSkip) { Text(text.skip) }
+            Button(onClick = onAccept, enabled = enabled) { Text(text.accept) }
         }
     }
 }

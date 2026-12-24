@@ -1863,6 +1863,29 @@ class VacuumRepository(
         readMap(session.fetchCleanRecordMap(createSecurityData(rriotKeyProvider()), beginEpoch).data)
     }
 
+    /**
+     * The robot's past cleans of map [mapFlag] with their maps, for [suggestZones]. The robot keeps its last
+     * [MAX_HISTORY_RECORDS]. [onProgress] gets how many maps are read so far, and of how many.
+     */
+    suspend fun fetchPastCleans(mapFlag: Int, onProgress: (read: Int, total: Int) -> Unit = { _, _ -> }): List<PastClean> {
+        fetchCleanHistory()
+        val runs = _cleanHistory.value.cleaningRecords().filter { it.mapFlag == mapFlag }
+        val cleans = mutableListOf<PastClean>()
+        for ((i, run) in runs.withIndex()) {
+            onProgress(i, runs.size)
+            try {
+                cleans += PastClean(run.beginEpoch, fetchCleanRecordMap(run.beginEpoch))
+            } catch (e: TimeoutCancellationException) {
+                // The connection is gone or the robot keeps no such maps; each further one would wait as long.
+                break
+            } catch (e: MapEditException) {
+                continue
+            }
+        }
+        if (runs.isNotEmpty() && cleans.isEmpty()) throw MapEditException("Couldn't read the robot's past cleans. Try again.")
+        return cleans
+    }
+
     private fun readMap(data: ByteArray): ParsedMap =
         runCatching { parseB01Map(data) }.getOrNull()
             ?: runCatching { parseLegacyMap(data) }.getOrNull()
