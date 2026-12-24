@@ -23,6 +23,7 @@ import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapPoint
 import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
+import com.kodraliu.localrock.shared.vacuum.map.outlineMm
 import com.kodraliu.localrock.shared.vacuum.map.roomIdAtCell
 import kotlin.math.PI
 import kotlin.math.cos
@@ -553,7 +554,7 @@ private fun drawOverlays(canvas: Canvas, map: ParsedMap, palette: MapPalette, dr
         map.carpetAreas.forEach { drawZone(canvas, map, it, CARPET_FILL, CARPET_STROKE) }
         map.thresholds.forEach { drawZone(canvas, map, it, THRESHOLD_FILL, THRESHOLD_STROKE) }
         map.noMopZones.forEach { drawZone(canvas, map, it, NO_MOP_FILL, NO_MOP_STROKE) }
-        map.noGoZones.forEach { drawZone(canvas, map, it, NO_GO_FILL, NO_GO_STROKE) }
+        map.noGoShapes.forEach { drawZone(canvas, map, it, NO_GO_FILL, NO_GO_STROKE) }
         map.virtualWalls.forEach { drawWall(canvas, map, it) }
     }
     if (includeRoute) drawMarkers(canvas, map, palette)
@@ -594,19 +595,11 @@ internal fun DrawScope.drawRouteAndMarkers(map: ParsedMap, view: MapView, scale:
 }
 
 private fun drawZone(canvas: Canvas, map: ParsedMap, zone: MapZone, fill: Color, stroke: Color) {
-    val path = Path()
-    if (zone.isRoundCarpet) {
+    val path = if (zone.isRoundCarpet) {
         val a = map.mmToCell(zone.minXmm, zone.minYmm)
         val b = map.mmToCell(zone.maxXmm, zone.maxYmm)
-        path.addOval(Rect(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)))
-    } else {
-        val c0 = map.mmToCell(zone.x0, zone.y0)
-        path.moveTo(c0.x, c0.y)
-        val c1 = map.mmToCell(zone.x1, zone.y1); path.lineTo(c1.x, c1.y)
-        val c2 = map.mmToCell(zone.x2, zone.y2); path.lineTo(c2.x, c2.y)
-        val c3 = map.mmToCell(zone.x3, zone.y3); path.lineTo(c3.x, c3.y)
-        path.close()
-    }
+        Path().apply { addOval(Rect(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))) }
+    } else polygonPath(zone.outlineMm().map { (x, y) -> map.mmToCell(x, y) })
     canvas.drawPath(path, Paint().apply { color = fill })
     canvas.drawPath(path, Paint().apply {
         color = stroke

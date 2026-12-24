@@ -133,6 +133,9 @@ data class ParsedMap(
     val eraserZones: List<MapZone> = emptyList(),
 ) {
     val furniture: List<MapFurniture> by lazy { furnitureBlocks.flatMap { it.records } }
+
+    /** [noGoZones] as the app shows them, with round ones put back together. */
+    val noGoShapes: List<MapZone> by lazy { groupRoundNoGo(noGoZones) }
     val floorCells: Int by lazy { grid.count { it.toInt() != 0 && it.toInt() != 127 } }
     val wallCells: Int by lazy { grid.count { (it.toInt() and 0xff) == 127 } }
 
@@ -226,7 +229,7 @@ data class VirtualWall(
     val x1: Int, val y1: Int,
 )
 
-enum class ZoneKind { NO_GO, NO_MOP, CARPET, THRESHOLD, ERASER }
+enum class ZoneKind { NO_GO, NO_GO_ROUND, NO_MOP, CARPET, THRESHOLD, ERASER }
 
 /*
  * Carpet flags, captured 2026-09-29 on an S8 Pro Ultra: the official app sent 0x06338000 for a new
@@ -483,9 +486,11 @@ private fun erasedCellMask(map: ParsedMap): BooleanArray {
 }
 
 /** True when the point, in robot millimetres, lies inside any eraser zone. */
-fun ParsedMap.isErasedMm(xMm: Int, yMm: Int): Boolean = eraserZones.any {
-    insideQuad(xMm, yMm, intArrayOf(it.x0, it.x1, it.x2, it.x3), intArrayOf(it.y0, it.y1, it.y2, it.y3))
-}
+fun ParsedMap.isErasedMm(xMm: Int, yMm: Int): Boolean = eraserZones.any { it.covers(xMm, yMm) }
+
+/** True when the point, in robot millimetres, lies between the zone's four corners. */
+internal fun MapZone.covers(xMm: Int, yMm: Int): Boolean =
+    insideQuad(xMm, yMm, intArrayOf(x0, x1, x2, x3), intArrayOf(y0, y1, y2, y3))
 
 private fun insideQuad(px: Int, py: Int, xs: IntArray, ys: IntArray): Boolean {
     var inside = false

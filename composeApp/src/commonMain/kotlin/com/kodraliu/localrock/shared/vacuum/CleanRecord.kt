@@ -13,6 +13,8 @@ data class CleanRecord(
     val dustCollected: Boolean = false,
     val washCount: Int = 0,
     val cleanedAreaMm2: Long? = null,
+    /** mapFlag of the map the run was on; null when the robot does not say. */
+    val mapFlag: Int? = null,
 ) {
     /** The area the official app shows for a run: `cleaned_area` when the robot reports it, else `area`. */
     val shownAreaMm2: Long get() = cleanedAreaMm2 ?: areaMm2

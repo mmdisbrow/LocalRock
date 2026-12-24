@@ -3,12 +3,14 @@ package com.kodraliu.localrock.ui.vacuum
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import com.kodraliu.localrock.shared.vacuum.MAX_MAP_COORD_MM
 import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /*
  * One definition of the map's coordinate spaces, shared by the renderer, the editor and every
@@ -20,6 +22,12 @@ import kotlin.math.roundToInt
  */
 
 internal const val MM_PER_CELL = 50f
+
+/** The closed shape with these corners. */
+internal fun polygonPath(corners: List<Offset>): Path = Path().apply {
+    corners.forEachIndexed { i, c -> if (i == 0) moveTo(c.x, c.y) else lineTo(c.x, c.y) }
+    close()
+}
 
 /** A room name as drawn on screen, kept so a tap on the name selects its room. */
 internal data class RoomLabelHit(val roomId: Int, val bounds: Rect)
@@ -192,6 +200,14 @@ internal fun MapZone.resizedFromCorner(index: Int, x: Int, y: Int, minSideMm: In
     out[(k + 2) % 4] = (pk.first + a * u.first + b * v.first) to (pk.second + a * u.second + b * v.second)
     out[(k + 3) % 4] = (pk.first + b * v.first) to (pk.second + b * v.second)
     return withCorners(out)
+}
+
+/** [resizedFromCorner] for a zone that stays square: the longer drag sets both sides. */
+internal fun MapZone.resizedSquareFromCorner(index: Int, x: Int, y: Int, minSideMm: Int): MapZone {
+    val (cx, cy) = corners()[index]
+    val (fx, fy) = corners()[(index + 2) % 4]
+    val side = maxOf((x - fx) * (cx - fx).sign, (y - fy) * (cy - fy).sign, minSideMm)
+    return resizedFromCorner(index, fx + side * (cx - fx).sign, fy + side * (cy - fy).sign, minSideMm)
 }
 
 /** Centre line of a threshold strip: the midpoints of its two short ends (see thresholdStrip). */

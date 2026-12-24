@@ -46,7 +46,7 @@ internal fun ParsedMap.withRoomTable(table: List<LastKnownRoom>): ParsedMap {
 
 private fun sameDay(a: LocalDateTime, b: LocalDateTime) = a.year == b.year && a.dayOfYear == b.dayOfYear
 
-private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+internal val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 /**
  * The lines to show for a robot that has stopped answering: when it went quiet, and what it last

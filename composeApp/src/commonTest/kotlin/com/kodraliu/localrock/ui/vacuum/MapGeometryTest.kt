@@ -10,6 +10,8 @@ import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
 import com.kodraliu.localrock.shared.vacuum.map.ZoneKind
+import com.kodraliu.localrock.shared.vacuum.map.radiusMm
+import com.kodraliu.localrock.shared.vacuum.map.roundNoGo
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -216,5 +218,23 @@ class MapGeometryTest {
         assertEquals(20, roomAtLabel(Offset(175f, 115f), labels))
         assertNull(roomAtLabel(Offset(300f, 300f), labels))
         assertNull(roomAtLabel(Offset(120f, 110f), emptyList()))
+    }
+
+    @Test
+    fun a_round_no_go_zone_stays_square_whichever_corner_is_dragged() {
+        val round = roundNoGo(20_000, 20_000, 500)
+        for ((i, corner) in round.corners().withIndex()) {
+            val outX = if (corner.first > 20_000) 1 else -1
+            val outY = if (corner.second > 20_000) 1 else -1
+            val fixed = round.corners()[(i + 2) % 4]
+            // Dragged 400 mm out along x but only 100 mm along y: both sides grow by 400.
+            val bigger = round.resizedSquareFromCorner(i, corner.first + 400 * outX, corner.second + 100 * outY, minSideMm = 200)
+            assertEquals(roundNoGo(20_000 + 200 * outX, 20_000 + 200 * outY, 700), bigger)
+            assertEquals(fixed, bigger.corners()[(i + 2) % 4])
+            // Dragged past the opposite corner it stops at the smallest size instead of turning over.
+            val smallest = round.resizedSquareFromCorner(i, fixed.first - 900 * outX, fixed.second - 900 * outY, minSideMm = 200)
+            assertEquals(100, smallest.radiusMm)
+            assertEquals(fixed, smallest.corners()[(i + 2) % 4])
+        }
     }
 }

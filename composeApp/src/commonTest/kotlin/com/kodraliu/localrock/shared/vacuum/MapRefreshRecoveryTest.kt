@@ -21,8 +21,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.concurrent.Volatile
@@ -50,6 +52,7 @@ class MapRefreshRecoveryTest {
         val method: String,
         val endpoint: String?,
         val nonceHex: String?,
+        val params: JsonElement?,
     )
 
     private inner class ControllableTransport(
@@ -81,6 +84,7 @@ class MapRefreshRecoveryTest {
                         method = inner["method"]!!.jsonPrimitive.content,
                         endpoint = sec?.get("endpoint")?.jsonPrimitive?.content,
                         nonceHex = sec?.get("nonce")?.jsonPrimitive?.content,
+                        params = inner["params"],
                     )
                     published.trySend(rpc)
                     onPublish(rpc) { replyFrame -> onMessage(topics.subscribeTopic, replyFrame) }
@@ -121,10 +125,12 @@ class MapRefreshRecoveryTest {
         }
     }
 
-    private fun encodeMapReply(rpc: CapturedRpc, bodyText: String): ByteArray {
+    private fun encodeMapReply(rpc: CapturedRpc, bodyText: String): ByteArray = encodeMapReply(rpc, bodyText.encodeToByteArray())
+
+    private fun encodeMapReply(rpc: CapturedRpc, body: ByteArray): ByteArray {
         val endpoint = requireNotNull(rpc.endpoint)
         val nonce = requireNotNull(rpc.nonceHex).fromHex()
-        val gzipped = gzipForTest(bodyText.encodeToByteArray())
+        val gzipped = gzipForTest(body)
         val encrypted = Aes128.encryptCbc(gzipped, nonce, ByteArray(16))
         val header = ByteArray(24)
         endpoint.encodeToByteArray().copyInto(header, 0, endIndex = minOf(8, endpoint.length))
@@ -141,8 +147,11 @@ class MapRefreshRecoveryTest {
         )
     }
 
-    private fun encodeStatusReply(rpc: CapturedRpc, state: Int): ByteArray {
-        val inner = """{"id":${rpc.id},"result":[{"state":$state,"battery":100,"in_cleaning":0}]}"""
+    private fun encodeStatusReply(rpc: CapturedRpc, state: Int): ByteArray =
+        encodeReply(rpc, """[{"state":$state,"battery":100,"in_cleaning":0}]""")
+
+    private fun encodeReply(rpc: CapturedRpc, result: String): ByteArray {
+        val inner = """{"id":${rpc.id},"result":$result}"""
         val outer = """{"t":1700000000,"dps":{"102":${JsonPrimitive(inner)}}}"""
         return RoborockCodec(localKey, prefixed = false).encode(
             RoborockMessage(
@@ -335,6 +344,40 @@ class MapRefreshRecoveryTest {
                 repo.refreshMapNow(timeoutMs = 100L)
             }
             assertTrue(repo.mapStatus.value.startsWith("failed: TimeoutCancellationException"))
+        }
+    }
+
+    @Test
+    fun pastCleansAreReadForTheAskedMapOnlyAndAnUnreadableOneIsSkipped() = runTest {
+        // Header, then an image block of one floor cell.
+        val oneCellMap = ("7272" + "1400" + "00".repeat(16) +
+            "0200" + "1c00" + "01000000" + "00000000" + "00000000" + "00000000" + "01000000" + "01000000" + "ff").fromHex()
+        val mapsAsked = Channel<Int>(Channel.UNLIMITED)
+        withAttachedRepo(
+            onPublish = { rpc, sendReply ->
+                when (rpc.method) {
+                    "get_status" -> sendReply(encodeStatusReply(rpc, state = VacuumStateCodes.CHARGING))
+                    "get_map_v1" -> sendReply(encodeMapReply(rpc, oneCellMap))
+                    "get_clean_summary" -> sendReply(encodeReply(rpc, """[100,100,4,[5,4,3,2]]"""))
+                    "get_clean_record" -> {
+                        val begin = rpc.params!!.jsonArray.first().jsonPrimitive.int
+                        sendReply(encodeReply(rpc, """[{"begin":$begin,"end":9,"clean_type":1,"map_flag":${if (begin == 3) 0 else 1}}]"""))
+                    }
+                    "get_clean_record_map" -> {
+                        val begin = rpc.params!!.jsonObject["start_time"]!!.jsonPrimitive.int
+                        mapsAsked.trySend(begin)
+                        sendReply(if (begin == 4) encodeMapReply(rpc, "not a map") else encodeMapReply(rpc, oneCellMap))
+                    }
+                }
+            },
+        ) { _, _, repo ->
+            val progress = mutableListOf<Pair<Int, Int>>()
+            val cleans = withTimeout(5_000L) { repo.fetchPastCleans(mapFlag = 1) { read, total -> progress += read to total } }
+
+            assertEquals(listOf(5L, 2L), cleans.map { it.beginEpoch })
+            assertEquals(listOf(0 to 3, 1 to 3, 2 to 3), progress)
+            assertEquals(listOf(5, 4, 2), List(3) { mapsAsked.receive() })
+            assertTrue(mapsAsked.isEmpty)
         }
     }
 }

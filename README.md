@@ -95,6 +95,7 @@ The app implements the Roborock protocol (Hawk‑signed REST + MQTT‑over‑TLS
 - **Remote control** — manually drive the vacuum
 - **Video (experimental)** — live camera view with driving and Pin & Go on the S7 MaxV, and two‑way audio; off by default, see [Camera live view](#camera-live-view)
 - **Map editor** — draw no‑go zones, invisible walls, carpets (including round ones) and thresholds; pick a room type or give a room a custom name; split and merge rooms; set floor types
+- **Suggested zones** — LocalRock compares the robot's past cleans, finds a round object that has stayed in one place (a Christmas tree, say) and offers a no‑go zone that fits it; once the object is gone it offers to remove the zone
 - **Furniture** — on robots that report furniture support, see the furniture on the map and add, move and remove it (robots with one saved map)
 - **Map management** — rename and delete maps, back up and restore a map, and send the robot out to map the home again (for example after moving the dock)
 - **Multi‑level homes** — keep a map per floor, switch with the picker on the map, or let the robot recognise the floor by itself
@@ -309,7 +310,7 @@ tests/                  # protocol/contract fixtures & tests
 | RSA (onboarding crypto) | Yes | Yes |
 | Phone Wi‑Fi pairing (Add vacuum) | Yes | Yes |
 
-**Map editor note:** on a multi‑level robot, zones, walls, carpets and thresholds are saved to the map the robot has **loaded**. To edit another floor, load it under Maps first. If the robot doesn't report which map is loaded, those tools stay disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet.
+**Map editor note:** on a multi‑level robot, zones, walls, carpets and thresholds are saved to the map the robot has **loaded**. To edit another floor, load it under Maps first. If the robot doesn't report which map is loaded, those tools stay disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet. The robot has no round no‑go zone, so LocalRock saves one as four overlapping boxes and shows them as one shape.
 
 **Camera live view note:** off by default on both platforms — see [Camera live view](#camera-live-view).
 

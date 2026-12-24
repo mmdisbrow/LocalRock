@@ -51,6 +51,7 @@ fun parseCleanRecord(result: JsonElement, recordId: Long): CleanRecord? {
             dustCollected = element["dust_collection_status"]?.jsonPrimitive?.intOrNull == 1,
             washCount = element["wash_count"]?.jsonPrimitive?.intOrNull ?: 0,
             cleanedAreaMm2 = element["cleaned_area"]?.jsonPrimitive?.longOrNull,
+            mapFlag = element["map_flag"]?.jsonPrimitive?.intOrNull,
         )
         else -> null
     }
